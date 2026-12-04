@@ -31,6 +31,7 @@ from pigeon.render import texts
 from pigeon.repo.store import PigeonDeck, Store
 from pigeon.services import achievements, adult, game
 from pigeon.services.oboobs import GiftImage
+from telegram_fixtures import bot_info
 
 CHAT = -1001
 NEW_CHAT = -100777
@@ -75,7 +76,7 @@ class FakeSession(BaseSession):
         self.calls.append(method)
         chat = Chat(id=CHAT, type="supergroup")
         if isinstance(method, GetMe):
-            return User(id=42, is_bot=True, first_name="Голубятня", username=BOT_USERNAME)
+            return method.__returning__.model_validate(bot_info(42, "Голубятня", BOT_USERNAME))
         if isinstance(method, GetChat):
             assert method.chat_id == 42
             return ChatFullInfo(
