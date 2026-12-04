@@ -10,7 +10,7 @@ from datetime import timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from aiogram import F, Router
-from aiogram.exceptions import TelegramBadRequest
+from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError, TelegramMigrateToChat
 from aiogram.filters import Command, CommandObject
 from aiogram.types import BufferedInputFile, CallbackQuery, ChatMemberUpdated, Message, Update
 
@@ -255,18 +255,26 @@ def build_router(
             game.pick_visitor(rng, content),
             rng=rng,
             dove_names=content.dove_names,
+            reserve_send=True,
         )
         if event is None:
             await message.answer(texts.ALREADY_SITTING)
             return
+        attempt = store.arrival_reservation(chat_id)["attempt_id"]
         try:
-            message_id = await TelegramArrivalSender(
-                message.bot, store, clock, content.quests
-            ).send_arrival(chat_id, event)
-        except Exception:
-            game.delete_unsent_event(store, chat_id, event.id)
+            message_id = await asyncio.wait_for(
+                TelegramArrivalSender(message.bot, store, clock, content.quests).send_arrival(
+                    chat_id, event
+                ),
+                timeout=game.ARRIVAL_SEND_TIMEOUT,
+            )
+        except (TelegramBadRequest, TelegramForbiddenError, TelegramMigrateToChat):
+            game.delete_unsent_event(store, chat_id, event.id, attempt)
             raise
-        store.set_event_message(event.id, message_id)
+        except Exception:
+            game.confirm_arrival_action(store, chat_id, event.id, attempt)
+            raise
+        game.confirm_arrival(store, chat_id, event.id, message_id, attempt)
 
     async def handle_hit(callback: CallbackQuery, event_id: int, area: str | None = None) -> None:
         if callback.message is None:

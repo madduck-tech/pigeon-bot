@@ -46,6 +46,14 @@ CREATE INDEX IF NOT EXISTS events_chat_status ON events (chat_id, status);
 CREATE TABLE IF NOT EXISTS pigeon_decks (
     chat_id INTEGER PRIMARY KEY, remaining_json TEXT NOT NULL, last_type TEXT
 );
+CREATE TABLE IF NOT EXISTS arrival_reservations (
+    chat_id INTEGER PRIMARY KEY, event_id INTEGER NOT NULL, expires_at TEXT NOT NULL,
+    previous_type TEXT, attempt_id TEXT NOT NULL, uncertain_prior INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS arrival_retries (
+    chat_id INTEGER PRIMARY KEY, event_id INTEGER NOT NULL, pigeon_type TEXT NOT NULL,
+    pigeon_name TEXT, intro TEXT, type_state TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS hits (
     event_id   INTEGER NOT NULL REFERENCES events (id),
     chat_id    INTEGER NOT NULL,
@@ -161,6 +169,7 @@ CREATE TABLE IF NOT EXISTS chronicles (
 
 # Columns added after the first schema. Databases created earlier get them on startup.
 MIGRATIONS = [
+    ("arrival_reservations", "uncertain_prior", "INTEGER NOT NULL DEFAULT 0"),
     ("chats", "adult_enabled", "INTEGER NOT NULL DEFAULT 0"),
     ("chats", "timezone", "TEXT NOT NULL DEFAULT 'UTC'"),
     ("chats", "quiet_start", "INTEGER NOT NULL DEFAULT 23"),
@@ -551,12 +560,74 @@ class Store:
                 (chat_id, json.dumps(deck.remaining), deck.last_type),
             )
 
+    def arrival_reservation(self, chat_id: int):
+        return self._conn.execute(
+            "SELECT * FROM arrival_reservations WHERE chat_id = ?", (chat_id,)
+        ).fetchone()
+
+    def reserve_arrival(
+        self, chat_id: int, event_id: int, expires_at: datetime, previous, attempt, uncertain_prior
+    ):
+        with self._write():
+            self._conn.execute(
+                "INSERT INTO arrival_reservations VALUES (?, ?, ?, ?, ?, ?)",
+                (chat_id, event_id, _ts(expires_at), previous, attempt, int(uncertain_prior)),
+            )
+
+    def save_arrival_retry(self, event: Event) -> None:
+        with self._write():
+            self._conn.execute(
+                "INSERT OR REPLACE INTO arrival_retries VALUES (?, ?, ?, ?, ?, ?)",
+                (
+                    event.chat_id,
+                    event.id,
+                    event.pigeon_type,
+                    event.pigeon_name,
+                    event.intro,
+                    event.type_state,
+                ),
+            )
+
+    def take_arrival_retry(self, chat_id: int):
+        row = self._conn.execute(
+            "SELECT * FROM arrival_retries WHERE chat_id = ?", (chat_id,)
+        ).fetchone()
+        with self._write():
+            self._conn.execute("DELETE FROM arrival_retries WHERE chat_id = ?", (chat_id,))
+        return row
+
+    def clear_arrival_reservation(self, chat_id: int, event_id: int, attempt=None) -> bool:
+        with self._write():
+            cur = self._conn.execute(
+                "DELETE FROM arrival_reservations WHERE chat_id = ? AND event_id = ? "
+                "AND (? IS NULL OR attempt_id = ?)",
+                (chat_id, event_id, attempt, attempt),
+            )
+        return cur.rowcount == 1
+
+    def event_has_actions(self, chat_id: int, event_id: int) -> bool:
+        return any(
+            self._conn.execute(
+                f"SELECT 1 FROM {table} WHERE chat_id = ? AND event_id = ? LIMIT 1",
+                (chat_id, event_id),
+            ).fetchone()
+            for table in ("hits", "shoos")
+        )
+
     def previous_pigeon_type(self, chat_id: int, event_id: int) -> str | None:
         row = self._conn.execute(
             "SELECT pigeon_type FROM events WHERE chat_id=? AND id<? ORDER BY id DESC LIMIT 1",
             (chat_id, event_id),
         ).fetchone()
         return row["pigeon_type"] if row else None
+
+    def has_newer_event(self, chat_id: int, event_id: int) -> bool:
+        return (
+            self._conn.execute(
+                "SELECT 1 FROM events WHERE chat_id = ? AND id > ? LIMIT 1", (chat_id, event_id)
+            ).fetchone()
+            is not None
+        )
 
     def open_event(
         self,
@@ -568,13 +639,15 @@ class Store:
         intro: str | None = None,
         pigeon_type: str = "normal",
         type_state: str = "{}",
+        event_id: int | None = None,
     ) -> int:
         with self._write():
             cur = self._conn.execute(
                 "INSERT INTO events "
-                "(chat_id, status, source, pigeon_name, intro, opened_at, closes_at, "
-                "pigeon_type, type_state) VALUES (?, 'open', ?, ?, ?, ?, ?, ?, ?)",
+                "(id, chat_id, status, source, pigeon_name, intro, opened_at, closes_at, "
+                "pigeon_type, type_state) VALUES (?, ?, 'open', ?, ?, ?, ?, ?, ?, ?)",
                 (
+                    event_id,
                     chat_id,
                     source,
                     pigeon_name,
@@ -635,7 +708,7 @@ class Store:
             self._conn.execute("UPDATE events SET status = 'closed' WHERE id = ?", (event_id,))
 
     def set_event_message(self, event_id: int, message_id: int) -> None:
-        with self._conn:
+        with self._write():
             self._conn.execute(
                 "UPDATE events SET message_id = ? WHERE id = ?", (message_id, event_id)
             )
@@ -687,7 +760,7 @@ class Store:
     def save_plan(
         self, chat_id: int, local_date: str, planned_at: datetime | None, status: str
     ) -> None:
-        with self._conn:
+        with self._write():
             self._conn.execute(
                 "INSERT INTO arrival_plans (chat_id, local_date, planned_at, status) "
                 "VALUES (?, ?, ?, ?) "
@@ -695,6 +768,15 @@ class Store:
                 "planned_at = excluded.planned_at, status = excluded.status",
                 (chat_id, local_date, _ts(planned_at) if planned_at else None, status),
             )
+
+    def finish_pending_plan(self, chat_id: int, local_date: str, status: str) -> bool:
+        with self._write():
+            cur = self._conn.execute(
+                "UPDATE arrival_plans SET status = ? WHERE chat_id = ? AND local_date = ? "
+                "AND status = 'pending'",
+                (status, chat_id, local_date),
+            )
+        return cur.rowcount == 1
 
     # hits and points
     def add_hit(

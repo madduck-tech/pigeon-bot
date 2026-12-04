@@ -324,4 +324,8 @@ async def test_other_exception_with_rights_text_does_not_disable(store):
     await arrivals.tick(store, FixedClock(NOW), EveryDay(1), sender, CONTENT)
     assert store.is_enabled(CHAT)
     await arrivals.tick(store, FixedClock(NOW), EveryDay(1), sender, CONTENT)
+    assert sender.calls.count(CHAT) == 1
+    await arrivals.tick(
+        store, FixedClock(NOW + timedelta(seconds=120)), EveryDay(1), sender, CONTENT
+    )
     assert sender.calls.count(CHAT) == 2

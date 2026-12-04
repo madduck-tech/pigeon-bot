@@ -1255,7 +1255,8 @@ async def test_manual_send_in_flight_does_not_spend_daily_plan(
         else:
             with pytest.raises(RuntimeError, match="controlled failed manual send"):
                 await task
-            assert store.get_event(manual.id) is None
+            assert store.get_event(manual.id) is not None
+            clock.set(manual.opened_at + timedelta(seconds=120))
         await arrivals.tick(store, clock, rng, sender, CONTENT)
         assert store.get_plan(CHAT, "2026-11-02").status == ("skipped" if delivered else "fired")
         auto_count = store.count_auto_events_since(CHAT, datetime(2026, 11, 2, tzinfo=UTC))
@@ -1265,3 +1266,50 @@ async def test_manual_send_in_flight_does_not_spend_daily_plan(
         if not task.done():
             task.cancel()
         await asyncio.gather(task, return_exceptions=True)
+
+
+@pytest.mark.parametrize("old_fails", [False, True])
+async def test_late_manual_send_cannot_finalize_new_attempt(
+    harness, store, clock, monkeypatch, old_fails
+):
+    entered, release = asyncio.Event(), asyncio.Event()
+    original = harness.session.make_request
+    first = True
+
+    async def delayed_send(bot, method, timeout=None):
+        nonlocal first
+        if isinstance(method, SendMessage) and first:
+            first = False
+            entered.set()
+            await release.wait()
+            if old_fails:
+                raise RuntimeError("old send failed")
+        return await original(bot, method, timeout)
+
+    monkeypatch.setattr(harness.session, "make_request", delayed_send)
+    old_task = asyncio.create_task(harness.command("/arrive"))
+    try:
+        await asyncio.wait_for(entered.wait(), 2)
+        old_event = store.current_open_event(CHAT)
+        clock.set(clock.now() + timedelta(minutes=16))
+        await harness.command("/arrive")
+        retry = store.current_open_event(CHAT)
+        assert retry.id == old_event.id
+        assert retry.message_id is not None
+        assert retry.pigeon_type == old_event.pigeon_type
+        assert retry.pigeon_name == old_event.pigeon_name
+        saved_message = retry.message_id
+        saved_deck = store.get_pigeon_deck(CHAT)
+        release.set()
+        if old_fails:
+            with pytest.raises(RuntimeError, match="old send failed"):
+                await old_task
+        else:
+            await old_task
+        assert store.get_event(retry.id).message_id == saved_message
+        assert store.get_pigeon_deck(CHAT) == saved_deck
+    finally:
+        release.set()
+        if not old_task.done():
+            old_task.cancel()
+        await asyncio.gather(old_task, return_exceptions=True)
