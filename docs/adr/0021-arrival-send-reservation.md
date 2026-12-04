@@ -2,6 +2,7 @@
 
 Дата: 2026-12-04  
 Статус: accepted  
+Частично пересмотрен: [ADR-0022](0022-adult-frequency.md) — соседство разных особых типов при включённом режиме  
 Issue: [#40](https://github.com/madduck-tech/pigeon-bot/issues/40)  
 Частично уточняет: [ADR-0007](0007-local-schedule-and-noise-budget.md), [ADR-0017](0017-manual-arrival-replaces-daily-auto.md).
 
