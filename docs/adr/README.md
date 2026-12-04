@@ -42,6 +42,7 @@ ADR-0002–0011 зарегистрированы ретроспективно 20
 
 | [0020](0020-scheduler-insufficient-rights.md) | Остановка чата при ошибке прав планировщика | 2026-11-15 | accepted | Частично пересматривает [0007](0007-local-schedule-and-noise-budget.md), [0016](0016-fortune-courier.md), #33 |
 
+| [0021](0021-arrival-send-reservation.md) | Резерв типа на время отправки прилёта | 2026-12-04 | accepted | Уточняет 0007, 0017, #40 |
 ## Новый документ
 
 1. Скопируйте [TEMPLATE.md](TEMPLATE.md) в `NNNN-short-title.md`, используя следующий последовательный номер.

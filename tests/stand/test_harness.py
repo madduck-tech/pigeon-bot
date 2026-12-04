@@ -18,6 +18,7 @@ from aiogram.enums import ParseMode
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.methods import AnswerCallbackQuery, SendMessage
 
+from telegram_fixtures import bot_info
 from tools.stand import __main__ as cli
 from tools.stand import harness
 from tools.stand.config import StandConfig, StandConfigError, load_config
@@ -76,7 +77,7 @@ class FakeTelegram(BaseSession):
         me = {"id": BOT_ID, "is_bot": True, "first_name": "Stand", "username": self.username}
         chat = {"id": CHAT, "type": "supergroup", "title": "Stand group"}
         if name == "getMe":
-            return me
+            return bot_info(BOT_ID, "Stand", self.username)
         if name == "getChatMember":
             user = {"id": method.user_id, "is_bot": False, "first_name": "Real Name"}
             if method.user_id == BOT_ID:

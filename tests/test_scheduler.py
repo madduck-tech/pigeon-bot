@@ -166,7 +166,8 @@ async def test_failure_in_one_chat_does_not_stop_others(store, clock, sender) ->
     clock.set(max(plan_a.planned_at, plan_b.planned_at))
     await _run(store, clock, sender)
     assert [chat for chat, _ in sender.sent] == [other]
-    assert store.current_open_event(CHAT) is None  # the failed arrival was closed again
+    assert store.current_open_event(CHAT) is not None  # unresolved until the lease expires
+    assert store.arrival_reservation(CHAT) is not None
 
 
 async def test_send_to_a_migrated_chat_moves_it(store, clock, sender) -> None:
@@ -188,7 +189,8 @@ async def test_send_to_a_migrated_chat_moves_it(store, clock, sender) -> None:
     assert store.get_chat(CHAT) is None
     assert store.is_enabled(new_chat)
 
-    # The moved plan is still pending, so the arrival goes out at the new id.
+    # The unresolved send follows the migration and expires before retry.
+    clock.set(clock.now() + timedelta(seconds=120))
     await _run(store, clock, sender)
     assert [chat_id for chat_id, _ in sender.sent] == [new_chat]
 
@@ -202,10 +204,11 @@ async def test_failed_sends_leave_no_phantom_arrivals(store, clock, sender) -> N
     sender.fail_for.add(CHAT)
     for _ in range(5):
         await _run(store, clock, sender)
-    assert store.arrivals_total(CHAT) == 0
+    assert store.arrivals_total(CHAT) == 1
     assert store.get_plan(CHAT, "2026-11-02").status == "pending"
 
     sender.fail_for.clear()
+    clock.set(clock.now() + timedelta(seconds=120))
     await _run(store, clock, sender)
     assert store.arrivals_total(CHAT) == 1
     assert store.get_plan(CHAT, "2026-11-02").status == "fired"
