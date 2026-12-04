@@ -3,7 +3,7 @@
 Дата: 2026-11-06  
 Статус: accepted  
 Supersedes: —  
-Superseded by: —  
+Superseded by: [ADR-0022](0022-adult-frequency.md) (частично: состав и соседство типов)  
 Issue / PR: [#11](https://github.com/madduck-tech/pigeon-bot/issues/11)
 
 ## Контекст

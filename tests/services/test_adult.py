@@ -68,14 +68,14 @@ def test_adult_deck_contents_and_boundaries(seed, last):
         types.append(item)
     for offset in (0, 12):
         assert Counter(types[offset : offset + 12]) == {
-            "normal": 8,
+            "normal": 5,
             "capped": 1,
             "sleepy": 1,
             "golden": 1,
-            "adult": 1,
+            "adult": 4,
         }
     sequence = ([last] if last else []) + types
-    assert all(a == "normal" or b == "normal" for a, b in zip(sequence, sequence[1:], strict=False))
+    assert all(a == "normal" or a != b for a, b in zip(sequence, sequence[1:], strict=False))
 
 
 def test_disabling_consumes_an_already_drawn_adult_as_normal():
@@ -233,3 +233,20 @@ def test_adult_arrival_without_dove_names_keeps_the_old_behaviour(store, clock):
     event = game.arrive(store, clock, CHAT, game.Visitor("Эдик", "x {name}"), rng=random.Random(5))
     assert event.pigeon_type == "adult"
     assert event.pigeon_name == "Эдик"
+
+
+def test_mode_changes_preserve_remaining_deck_and_convert_each_adult():
+    rng = random.Random(72)
+    first, deck = pigeon_types.draw(rng, None, adult_enabled=True)
+    original_remaining = list(deck.remaining)
+    observed = [first]
+    for _ in original_remaining:
+        item, deck = pigeon_types.draw(rng, deck, adult_enabled=False)
+        observed.append(item)
+    assert observed[1:] == ["normal" if item == "adult" else item for item in original_remaining]
+    assert not deck.remaining
+    next_cycle = []
+    for _ in range(12):
+        item, deck = pigeon_types.draw(rng, deck, adult_enabled=True)
+        next_cycle.append(item)
+    assert Counter(next_cycle) == {"normal": 5, "adult": 4, "capped": 1, "sleepy": 1, "golden": 1}

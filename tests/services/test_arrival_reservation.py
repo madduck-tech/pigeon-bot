@@ -10,14 +10,15 @@ from pigeon.services import game
 
 @pytest.mark.parametrize("source", ["manual", "auto"])
 @pytest.mark.parametrize("restart", [False, True])
-def test_reservation_prevents_late_rollback_and_recovers(tmp_path, source, restart):
+@pytest.mark.parametrize("next_special", ["adult", "capped"])
+def test_reservation_prevents_late_rollback_and_recovers(tmp_path, source, restart, next_special):
     path = tmp_path / "bot.sqlite"
     now = datetime(2026, 12, 4, 12, tzinfo=UTC)
     clock = FixedClock(now)
     store = Store(path)
     store.enable_chat(-1, now, "UTC")
     store.set_adult_enabled(-1, True)
-    store.save_pigeon_deck(-1, PigeonDeck(["adult", "normal", "capped"], "normal"))
+    store.save_pigeon_deck(-1, PigeonDeck(["adult", "normal", next_special], "normal"))
     first = game.arrive(store, clock, -1, source=source, rng=random.Random(1), reserve_send=True)
     attempt = store.arrival_reservation(-1)["attempt_id"]
     assert first.pigeon_type == "adult"
@@ -36,7 +37,7 @@ def test_reservation_prevents_late_rollback_and_recovers(tmp_path, source, resta
         first.type_state,
     )
     assert not game.confirm_arrival(store, -1, first.id, 123, attempt)
-    assert store.get_pigeon_deck(-1) == PigeonDeck(["normal", "capped"], "adult")
+    assert store.get_pigeon_deck(-1) == PigeonDeck(["normal", next_special], "adult")
     store.close()
 
 
