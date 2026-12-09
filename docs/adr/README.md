@@ -45,6 +45,8 @@ ADR-0002–0011 зарегистрированы ретроспективно 20
 | [0021](0021-arrival-send-reservation.md) | Резерв типа на время отправки прилёта | 2026-12-04 | accepted | Уточняет 0007, 0017, #40; частично пересмотрен [0022](0022-adult-frequency.md) |
 
 | [0022](0022-adult-frequency.md) | Четыре голубки 18+ в колоде | 2026-12-04 | accepted | Частично пересматривает [0012](0012-adult-pigeon-gift.md), [0021](0021-arrival-send-reservation.md), #39 |
+
+| [0023](0023-deterministic-quality-gates.md) | Детерминированные гейты качества вместо gopnik | 2026-12-09 | accepted | Отменяет привязку проверок к `gopnik.json` из [0015](0015-agent-test-stand.md); стенд сохраняется |
 ## Новый документ
 
 1. Скопируйте [TEMPLATE.md](TEMPLATE.md) в `NNNN-short-title.md`, используя следующий последовательный номер.

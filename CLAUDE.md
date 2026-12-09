@@ -8,7 +8,7 @@ Telegram-бот-шутка для чатов сообщества madduck. Бо�
 
 **Локальные заметки.** Если в корне репозитория есть `CLAUDE.local.md`, прочитай его перед работой. Файл не попадает в git и дополняет эти инструкции.
 
-**Универсальная конфигурация.** `AGENTS.md` направляет агентов любых harness в этот файл. Обязательный цикл задачи описан в `docs/development-flow.md`. Основная копия навыков находится в `.agents/skills/`, а `.claude/skills/` содержит идентичную копию для Claude; изменения синхронизируются между ними.
+**Универсальная конфигурация.** `AGENTS.md` направляет агентов любых harness в этот файл. Обязательный цикл задачи описан в `docs/development-flow.md`.
 
 ## Стек
 
@@ -51,14 +51,16 @@ python3 -m venv .venv
 .venv/bin/pip install -e ".[dev]"
 ```
 
-Проверки (Stage 1, от быстрой к медленной):
+Локальные проверки (от быстрой к медленной):
 
 ```sh
 .venv/bin/ruff check .
+.venv/bin/ruff format --check .
+.venv/bin/python -m tools.check_rules
 .venv/bin/pytest
 ```
 
-Тестовый стенд (Stage 2, нужен локальный `.env.stand`, см. `docs/operations.md`, «Тестовый стенд»):
+Тестовый стенд (нужен локальный `.env.stand`, см. `docs/operations.md`, «Тестовый стенд»):
 
 ```sh
 .venv/bin/python -m tools.stand commands
@@ -66,7 +68,7 @@ python3 -m venv .venv
 .venv/bin/python -m tools.stand courier    # после chronicle, #16
 ```
 
-Форматирование: `.venv/bin/ruff format .`. Новый код проходит и `ruff check`, и `pytest` до коммита.
+Форматирование: `.venv/bin/ruff format .`. Новый код проходит все локальные проверки до коммита.
 
 Образ (Docker):
 
@@ -75,7 +77,7 @@ docker build -t pigeon-bot:local .
 docker run --rm -e PIGEON_BOT_TOKEN=... pigeon-bot:local
 ```
 
-CI (`.github/workflows/docker.yml`): тесты, затем сборка образа и push в `ghcr.io/madduck-tech/pigeon-bot`. Деплоя (CD) в репозитории нет — образ публикуется, а выкатывание делается вне этого репо.
+CI (`.github/workflows/docker.yml`): lint, формат, статические правила, тесты, `regression-proof` (новые тесты обязаны падать без фикса), затем сборка образа и push в `ghcr.io/madduck-tech/pigeon-bot`. Деплоя (CD) в репозитории нет — образ публикуется, а выкатывание делается вне этого репо. Merge блокируют только CI и замечания ревью; LLM-вердикты не являются гейтом (ADR-0023).
 
 ## Правила работы с кодом
 
@@ -89,7 +91,9 @@ CI (`.github/workflows/docker.yml`): тесты, затем сборка обр�
 - **Очки.** Любое изменение счёта только через `points_ledger`. Баланс не меняем напрямую.
 - **Тексты.** Тексты бота на русском и лежат в `content/` или `render/`, а не захардкожены в логике. Идентификаторы и комментарии в коде на английском.
 - **Разметка.** Сообщения идут с `parse_mode=HTML`. Всё, что вставляется из имён и контента, экранируется в `render/`.
-- **Тесты.** Новая механика сопровождается тестами в `tests/services/`. Баги фиксируем с регрессионным тестом.
+- **Тесты.** Новая механика сопровождается тестами в `tests/services/`. Баги фиксируем с регрессионным тестом, который падает без фикса.
+
+Правила «Время» и «Слоистость» проверяет `tools/check_rules.py`, длину `callback_data` — `tests/test_callback_data.py`, покрытие команд стендом — `tests/stand/test_command_coverage.py`. Остальные правила охраняются ревью.
 
 ## Git
 
@@ -102,8 +106,6 @@ CI (`.github/workflows/docker.yml`): тесты, затем сборка обр�
 README.md         описание для людей
 AGENTS.md         универсальная точка входа для агентов
 CLAUDE.md         этот файл
-.agents/skills/   основная копия навыков для разных harness
-.claude/skills/   идентичная копия навыков для Claude
 assets/           аватар и QR-код бота
 content/          YAML-контент: имена, женские имена голубки, фразы прилёта, прогон, предсказания, ачивки, персонаж хроники
 src/pigeon/       код бота
@@ -116,6 +118,7 @@ src/pigeon/       код бота
   telegram/       адаптер над aiogram
   llm/            HTTP-клиент OpenCode Go для недельной хроники
 tools/stand/      харнес тестового стенда в Telegram (вне прод-кода)
+tools/check_rules.py  исполняемые правила кода (ADR-0023)
 tests/            тесты
 docs/
   design.md           дизайн и решения (источник правды о текущем поведении)

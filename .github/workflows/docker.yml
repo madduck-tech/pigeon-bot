@@ -19,7 +19,39 @@ jobs:
           python-version: "3.12"
       - run: pip install -e ".[dev]"
       - run: ruff check .
+      - run: ruff format --check .
+      - run: python -m tools.check_rules
       - run: pytest
+
+  regression-proof:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[dev]"
+      - name: New tests must fail without the fix
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if ! git diff --name-only "$BASE" HEAD -- src/ content/ | grep -q .; then
+            echo "no production changes; nothing to prove"
+            exit 0
+          fi
+          if ! git diff "$BASE" HEAD -- tests/ | grep -qE '^\+[[:space:]]*(async )?def test_'; then
+            echo "no new test functions; nothing to prove"
+            exit 0
+          fi
+          mapfile -t files < <(git diff --name-only --diff-filter=AM "$BASE" HEAD -- tests/)
+          git checkout "$BASE" -- src/ content/
+          if pytest "${files[@]}"; then
+            echo "::error::new tests pass without the fix — a regression test must fail on the base revision"
+            exit 1
+          fi
 
   image:
     needs: test
