@@ -8,7 +8,7 @@ from aiogram.exceptions import TelegramBadRequest
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from pigeon.render import texts
-from pigeon.repo.store import Event
+from pigeon.repo.store import Event, RiddleRecord
 from pigeon.services import adult
 
 TIMEZONES_PER_ROW = 2
@@ -46,6 +46,15 @@ def arrival_keyboard(event: Event, adult_enabled: bool = False) -> InlineKeyboar
     if gift is not None:
         rows.extend(gift.inline_keyboard)
     return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def riddle_keyboard(record: RiddleRecord) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(text=option, callback_data=f"pg:riddle:{record.id}:{i}")]
+            for i, option in enumerate(record.options, 1)
+        ]
+    )
 
 
 def timezone_keyboard(timezones: dict[str, str]) -> InlineKeyboardMarkup:
@@ -94,6 +103,23 @@ class TelegramArrivalSender:
 
     async def send_text(self, chat_id: int, text: str) -> None:
         await self._bot.send_message(chat_id, text)
+
+    async def send_riddle(self, chat_id: int, record: RiddleRecord) -> int:
+        sent = await self._bot.send_message(
+            chat_id,
+            texts.riddle(record.pigeon_name, record.text),
+            reply_markup=riddle_keyboard(record),
+        )
+        return sent.message_id
+
+    async def mark_riddle_closed(self, chat_id: int, message_id: int, text: str) -> None:
+        try:
+            await self._bot.edit_message_text(
+                text, chat_id=chat_id, message_id=message_id, reply_markup=None
+            )
+        except TelegramBadRequest as exc:
+            if "message is not modified" not in str(exc):
+                raise
 
     async def mark_flown(self, chat_id: int, message_id: int, text: str) -> None:
         keyboard = None

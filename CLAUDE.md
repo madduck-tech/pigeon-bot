@@ -66,6 +66,7 @@ python3 -m venv .venv
 .venv/bin/python -m tools.stand commands
 .venv/bin/python -m tools.stand chronicle  # нужен PIGEON_CHRONICLE_API_KEY, после commands
 .venv/bin/python -m tools.stand courier    # после chronicle, #16
+.venv/bin/python -m tools.stand riddles    # после courier, #5
 ```
 
 Форматирование: `.venv/bin/ruff format .`. Новый код проходит все локальные проверки до коммита.

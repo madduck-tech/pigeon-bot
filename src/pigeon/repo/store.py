@@ -165,6 +165,50 @@ CREATE TABLE IF NOT EXISTS chronicles (
     created_at TEXT NOT NULL,
     PRIMARY KEY (chat_id, week_key)
 );
+-- Pigeon mail riddles (ADR-0024). riddles.riddle_id is the content id; the row id is the event id.
+CREATE TABLE IF NOT EXISTS riddle_weeks (
+    chat_id INTEGER NOT NULL, week_key TEXT NOT NULL, quota INTEGER NOT NULL,
+    PRIMARY KEY (chat_id, week_key)
+);
+CREATE TABLE IF NOT EXISTS riddle_plans (
+    chat_id INTEGER NOT NULL, local_date TEXT NOT NULL, planned_at TEXT,
+    status TEXT NOT NULL CHECK (status IN ('pending', 'fired', 'skipped')),
+    PRIMARY KEY (chat_id, local_date)
+);
+CREATE TABLE IF NOT EXISTS riddles (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    chat_id     INTEGER NOT NULL,
+    riddle_id   TEXT NOT NULL,
+    pigeon_name TEXT NOT NULL,
+    text        TEXT NOT NULL,
+    options_json TEXT NOT NULL,
+    correct     INTEGER NOT NULL,
+    message_id  INTEGER,
+    opened_at   TEXT NOT NULL,
+    closes_at   TEXT NOT NULL,
+    status      TEXT NOT NULL CHECK (status IN ('open', 'closed'))
+);
+CREATE INDEX IF NOT EXISTS riddles_chat_status ON riddles (chat_id, status);
+CREATE TABLE IF NOT EXISTS riddle_answers (
+    riddle_id  INTEGER NOT NULL REFERENCES riddles (id),
+    chat_id    INTEGER NOT NULL,
+    user_id    INTEGER NOT NULL,
+    option     INTEGER NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (riddle_id, user_id)
+);
+CREATE TABLE IF NOT EXISTS riddle_decks (
+    chat_id INTEGER PRIMARY KEY, remaining_json TEXT NOT NULL, last_riddle_id TEXT
+);
+CREATE TABLE IF NOT EXISTS riddle_reservations (
+    chat_id INTEGER PRIMARY KEY, riddle_row_id INTEGER NOT NULL, expires_at TEXT NOT NULL,
+    previous_riddle_id TEXT, attempt_id TEXT NOT NULL, uncertain_prior INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS riddle_retries (
+    chat_id INTEGER PRIMARY KEY, riddle_row_id INTEGER NOT NULL, riddle_id TEXT NOT NULL,
+    pigeon_name TEXT NOT NULL, text TEXT NOT NULL, options_json TEXT NOT NULL,
+    correct INTEGER NOT NULL
+);
 """
 
 # Columns added after the first schema. Databases created earlier get them on startup.
@@ -219,6 +263,34 @@ class QuestRecord:
 class QuestDeck:
     remaining: list[str]
     last_quest_id: str | None
+
+
+@dataclass(frozen=True)
+class RiddleDeck:
+    remaining: list[str]
+    last_riddle_id: str | None
+
+
+@dataclass(frozen=True)
+class RiddleRecord:
+    id: int
+    chat_id: int
+    riddle_id: str
+    pigeon_name: str
+    text: str
+    options: tuple[str, ...]
+    correct: int
+    message_id: int | None
+    opened_at: datetime
+    closes_at: datetime
+    status: str
+
+
+@dataclass(frozen=True)
+class RiddleAnswer:
+    user_id: int
+    name: str
+    option: int
 
 
 @dataclass(frozen=True)
@@ -1371,3 +1443,270 @@ class Store:
             for row in rows
         ]
         return ChronicleWeek(types, scared, players)
+
+    # pigeon mail riddles (ADR-0024)
+    def get_riddle_week(self, chat_id: int, week_key: str) -> int | None:
+        row = self._conn.execute(
+            "SELECT quota FROM riddle_weeks WHERE chat_id=? AND week_key=?", (chat_id, week_key)
+        ).fetchone()
+        return int(row["quota"]) if row else None
+
+    def save_riddle_week(self, chat_id: int, week_key: str, quota: int) -> bool:
+        """Choose the week's quota once. False if it already exists."""
+        with self._write():
+            cur = self._conn.execute(
+                "INSERT OR IGNORE INTO riddle_weeks VALUES (?, ?, ?)", (chat_id, week_key, quota)
+            )
+        return cur.rowcount == 1
+
+    def riddle_plan(self, chat_id: int, local_date: str) -> ArrivalPlan | None:
+        row = self._conn.execute(
+            "SELECT * FROM riddle_plans WHERE chat_id=? AND local_date=?", (chat_id, local_date)
+        ).fetchone()
+        return (
+            ArrivalPlan(chat_id, local_date, _opt_dt(row["planned_at"]), row["status"])
+            if row
+            else None
+        )
+
+    def save_riddle_plan(
+        self, chat_id: int, local_date: str, planned_at: datetime | None, status: str
+    ) -> None:
+        with self._write():
+            self._conn.execute(
+                "INSERT INTO riddle_plans VALUES (?, ?, ?, ?) "
+                "ON CONFLICT(chat_id, local_date) DO UPDATE SET "
+                "planned_at=excluded.planned_at, status=excluded.status",
+                (chat_id, local_date, _ts(planned_at) if planned_at else None, status),
+            )
+
+    def finish_pending_riddle_plan(self, chat_id: int, local_date: str, status: str) -> bool:
+        with self._write():
+            cur = self._conn.execute(
+                "UPDATE riddle_plans SET status=? WHERE chat_id=? AND local_date=? "
+                "AND status='pending'",
+                (status, chat_id, local_date),
+            )
+        return cur.rowcount == 1
+
+    def riddle_count(self, chat_id: int, start: datetime, end: datetime) -> int:
+        """Opened riddles in the window; rolled-back sends leave no row and consume no quota."""
+        return int(
+            self._conn.execute(
+                "SELECT COUNT(*) FROM riddles WHERE chat_id=? AND opened_at>=? AND opened_at<?",
+                (chat_id, _ts(start), _ts(end)),
+            ).fetchone()[0]
+        )
+
+    def riddle_opened_since(self, chat_id: int, since: datetime) -> bool:
+        return (
+            self._conn.execute(
+                "SELECT 1 FROM riddles WHERE chat_id=? AND opened_at>=? LIMIT 1",
+                (chat_id, _ts(since)),
+            ).fetchone()
+            is not None
+        )
+
+    def get_riddle_deck(self, chat_id: int) -> RiddleDeck | None:
+        row = self._conn.execute(
+            "SELECT remaining_json, last_riddle_id FROM riddle_decks WHERE chat_id=?", (chat_id,)
+        ).fetchone()
+        return RiddleDeck(json.loads(row["remaining_json"]), row["last_riddle_id"]) if row else None
+
+    def save_riddle_deck(self, chat_id: int, deck: RiddleDeck) -> None:
+        with self._write():
+            self._conn.execute(
+                "INSERT OR REPLACE INTO riddle_decks VALUES (?, ?, ?)",
+                (chat_id, json.dumps(deck.remaining), deck.last_riddle_id),
+            )
+
+    def open_riddle(
+        self,
+        chat_id: int,
+        riddle_id: str,
+        pigeon_name: str,
+        text: str,
+        options: list[str],
+        correct: int,
+        now: datetime,
+        closes_at: datetime,
+        row_id: int | None = None,
+    ) -> int:
+        with self._write():
+            cur = self._conn.execute(
+                "INSERT INTO riddles "
+                "(id, chat_id, riddle_id, pigeon_name, text, options_json, correct, "
+                "opened_at, closes_at, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'open')",
+                (
+                    row_id,
+                    chat_id,
+                    riddle_id,
+                    pigeon_name,
+                    text,
+                    json.dumps(options, ensure_ascii=False),
+                    correct,
+                    _ts(now),
+                    _ts(closes_at),
+                ),
+            )
+        return int(cur.lastrowid)
+
+    def get_riddle(self, row_id: int) -> RiddleRecord | None:
+        row = self._conn.execute("SELECT * FROM riddles WHERE id=?", (row_id,)).fetchone()
+        return self._riddle(row) if row else None
+
+    def _riddle(self, row: sqlite3.Row) -> RiddleRecord:
+        return RiddleRecord(
+            id=row["id"],
+            chat_id=row["chat_id"],
+            riddle_id=row["riddle_id"],
+            pigeon_name=row["pigeon_name"],
+            text=row["text"],
+            options=tuple(json.loads(row["options_json"])),
+            correct=row["correct"],
+            message_id=row["message_id"],
+            opened_at=datetime.fromisoformat(row["opened_at"]),
+            closes_at=datetime.fromisoformat(row["closes_at"]),
+            status=row["status"],
+        )
+
+    def current_open_riddle(self, chat_id: int) -> RiddleRecord | None:
+        row = self._conn.execute(
+            "SELECT * FROM riddles WHERE chat_id=? AND status='open' ORDER BY id DESC LIMIT 1",
+            (chat_id,),
+        ).fetchone()
+        return self._riddle(row) if row else None
+
+    def set_riddle_message(self, row_id: int, message_id: int) -> None:
+        with self._write():
+            self._conn.execute("UPDATE riddles SET message_id=? WHERE id=?", (message_id, row_id))
+
+    def add_riddle_answer(
+        self, chat_id: int, row_id: int, user_id: int, option: int, now: datetime
+    ) -> bool:
+        """Record one answer per user per riddle. False if the user already answered."""
+        with self._write():
+            cur = self._conn.execute(
+                "INSERT OR IGNORE INTO riddle_answers "
+                "(riddle_id, chat_id, user_id, option, created_at) VALUES (?, ?, ?, ?, ?)",
+                (row_id, chat_id, user_id, option, _ts(now)),
+            )
+        return cur.rowcount == 1
+
+    def riddle_answers_of(self, chat_id: int, row_id: int) -> list[RiddleAnswer]:
+        rows = self._conn.execute(
+            "SELECT a.user_id, COALESCE(m.display_name, '?') AS name, a.option "
+            "FROM riddle_answers a LEFT JOIN members m "
+            "ON m.chat_id=a.chat_id AND m.user_id=a.user_id "
+            "WHERE a.chat_id=? AND a.riddle_id=? ORDER BY a.rowid",
+            (chat_id, row_id),
+        ).fetchall()
+        return [RiddleAnswer(row["user_id"], row["name"], row["option"]) for row in rows]
+
+    def riddle_has_answers(self, chat_id: int, row_id: int) -> bool:
+        return (
+            self._conn.execute(
+                "SELECT 1 FROM riddle_answers WHERE chat_id=? AND riddle_id=? LIMIT 1",
+                (chat_id, row_id),
+            ).fetchone()
+            is not None
+        )
+
+    def close_riddle(self, row_id: int, now: datetime, points: int) -> bool:
+        """Close and award every correct answerer in one transaction. False if already closed."""
+        with self._write():
+            cur = self._conn.execute(
+                "UPDATE riddles SET status='closed' WHERE id=? AND status='open'", (row_id,)
+            )
+            if not cur.rowcount:
+                return False
+            row = self._conn.execute(
+                "SELECT chat_id, correct FROM riddles WHERE id=?", (row_id,)
+            ).fetchone()
+            winners = self._conn.execute(
+                "SELECT user_id FROM riddle_answers WHERE riddle_id=? AND option=?",
+                (row_id, row["correct"]),
+            ).fetchall()
+            for winner in winners:
+                self._conn.execute(
+                    "INSERT INTO points_ledger "
+                    "(chat_id, user_id, delta, reason, ref_id, created_at) "
+                    "VALUES (?, ?, ?, 'riddle', ?, ?)",
+                    (row["chat_id"], winner["user_id"], points, row_id, _ts(now)),
+                )
+        return True
+
+    def delete_unsent_riddle(self, chat_id: int, row_id: int) -> bool:
+        """Remove a riddle whose send failed. Kept if anyone answered: the message did arrive."""
+        with self._write():
+            if self.riddle_has_answers(chat_id, row_id):
+                return False
+            self._conn.execute("DELETE FROM riddles WHERE id=? AND chat_id=?", (row_id, chat_id))
+        return True
+
+    def has_newer_riddle(self, chat_id: int, row_id: int) -> bool:
+        return (
+            self._conn.execute(
+                "SELECT 1 FROM riddles WHERE chat_id=? AND id>? LIMIT 1", (chat_id, row_id)
+            ).fetchone()
+            is not None
+        )
+
+    def previous_riddle_id(self, chat_id: int, row_id: int) -> str | None:
+        row = self._conn.execute(
+            "SELECT riddle_id FROM riddles WHERE chat_id=? AND id<? ORDER BY id DESC LIMIT 1",
+            (chat_id, row_id),
+        ).fetchone()
+        return row["riddle_id"] if row else None
+
+    def riddle_reservation(self, chat_id: int):
+        return self._conn.execute(
+            "SELECT * FROM riddle_reservations WHERE chat_id=?", (chat_id,)
+        ).fetchone()
+
+    def reserve_riddle(
+        self,
+        chat_id: int,
+        row_id: int,
+        expires_at: datetime,
+        previous: str | None,
+        attempt: str,
+        uncertain_prior: bool,
+    ) -> None:
+        with self._write():
+            self._conn.execute(
+                "INSERT INTO riddle_reservations VALUES (?, ?, ?, ?, ?, ?)",
+                (chat_id, row_id, _ts(expires_at), previous, attempt, int(uncertain_prior)),
+            )
+
+    def clear_riddle_reservation(self, chat_id: int, row_id: int, attempt=None) -> bool:
+        with self._write():
+            cur = self._conn.execute(
+                "DELETE FROM riddle_reservations WHERE chat_id=? AND riddle_row_id=? "
+                "AND (? IS NULL OR attempt_id=?)",
+                (chat_id, row_id, attempt, attempt),
+            )
+        return cur.rowcount == 1
+
+    def save_riddle_retry(self, record: RiddleRecord) -> None:
+        with self._write():
+            self._conn.execute(
+                "INSERT OR REPLACE INTO riddle_retries VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (
+                    record.chat_id,
+                    record.id,
+                    record.riddle_id,
+                    record.pigeon_name,
+                    record.text,
+                    json.dumps(list(record.options), ensure_ascii=False),
+                    record.correct,
+                ),
+            )
+
+    def take_riddle_retry(self, chat_id: int):
+        row = self._conn.execute(
+            "SELECT * FROM riddle_retries WHERE chat_id=?", (chat_id,)
+        ).fetchone()
+        with self._write():
+            self._conn.execute("DELETE FROM riddle_retries WHERE chat_id=?", (chat_id,))
+        return row

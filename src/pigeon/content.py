@@ -61,6 +61,48 @@ def _fortunes(raw) -> tuple[Fortune, ...]:
 
 
 @dataclass(frozen=True)
+class Riddle:
+    id: str
+    text: str
+    options: tuple[str, ...]
+    answer: int  # 1-based index into options
+
+
+RIDDLE_OPTION_MAX = 64  # characters per answer button
+
+
+def _riddles(raw) -> tuple[Riddle, ...]:
+    if not isinstance(raw, list) or not raw:
+        raise ValueError("riddles must be a non-empty list")
+    result = []
+    for item in raw:
+        if not isinstance(item, dict) or set(item) != {"id", "text", "options", "answer"}:
+            raise ValueError("invalid riddle fields")
+        ident = item["id"]
+        if not isinstance(ident, str) or not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", ident):
+            raise ValueError("invalid riddle id")
+        text = item["text"]
+        if not isinstance(text, str) or not text.strip():
+            raise ValueError("empty riddle text")
+        options = item["options"]
+        if not isinstance(options, list) or len(options) != 3:
+            raise ValueError("riddle needs exactly 3 options")
+        if any(
+            not isinstance(o, str) or not o.strip() or len(o) > RIDDLE_OPTION_MAX for o in options
+        ):
+            raise ValueError("invalid riddle option")
+        if len({o.casefold().replace("ё", "е") for o in options}) != 3:
+            raise ValueError("riddle options must differ")
+        answer = item["answer"]
+        if type(answer) is not int or answer not in (1, 2, 3):
+            raise ValueError("invalid riddle answer")
+        result.append(Riddle(ident, text, tuple(options), answer))
+    if len({r.id for r in result}) != len(result):
+        raise ValueError("duplicate riddle id")
+    return tuple(result)
+
+
+@dataclass(frozen=True)
 class Quest:
     id: str
     name: str
@@ -145,6 +187,7 @@ class Content:
     quests: tuple[Quest, ...] = ()
     dove_names: tuple[str, ...] = ()  # female names for the adult arrival
     chronicle: ChroniclePrompt | None = None
+    riddles: tuple[Riddle, ...] = ()
 
 
 def _read(directory: Path, name: str):
@@ -215,4 +258,5 @@ def load_content(directory: Path) -> Content:
         quests=_quests(_read(directory, "quests.yaml")),
         dove_names=dove_names,
         chronicle=_chronicle(_read(directory, "chronicle.yaml")),
+        riddles=_riddles(_read(directory, "riddles.yaml")),
     )

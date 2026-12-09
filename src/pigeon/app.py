@@ -16,7 +16,7 @@ from pigeon.content import Content, load_content
 from pigeon.handlers.pigeon import build_router
 from pigeon.llm.opencode import OpenCodeClient
 from pigeon.repo.store import Store
-from pigeon.scheduler import arrivals, chronicle, courier, fortunes
+from pigeon.scheduler import arrivals, chronicle, courier, fortunes, riddles
 from pigeon.services.chronicle import ChronicleModel
 from pigeon.services.fortune_decks import migrate_courier
 from pigeon.services.setup_invitation import SetupInvitations
@@ -43,6 +43,7 @@ async def _scheduler_pass(store, clock, rng, sender, content: Content) -> None:
         lambda: fortunes.tick(
             store, clock, rng, sender, content.fortunes, content.names, content.quests
         ),
+        lambda: riddles.tick(store, clock, rng, sender, content),
     ):
         try:
             await step()

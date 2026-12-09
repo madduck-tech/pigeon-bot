@@ -5,8 +5,13 @@ import json
 from datetime import UTC, datetime
 from zoneinfo import available_timezones
 
-from pigeon.repo.store import Event
-from pigeon.telegram.messages import arrival_keyboard, gift_keyboard, timezone_keyboard
+from pigeon.repo.store import Event, RiddleRecord
+from pigeon.telegram.messages import (
+    arrival_keyboard,
+    gift_keyboard,
+    riddle_keyboard,
+    timezone_keyboard,
+)
 
 MAX_ID = 2**63 - 1
 
@@ -46,6 +51,26 @@ def test_gift_keyboard_fits_64_bytes() -> None:
     markup = gift_keyboard(_event("adult", state), adult_enabled=True)
     assert markup is not None
     assert all(len(d.encode("utf-8")) <= 64 for d in _callback_data(markup))
+
+
+def test_riddle_keyboard_fits_64_bytes() -> None:
+    moment = datetime(2026, 1, 1, tzinfo=UTC)
+    record = RiddleRecord(
+        id=MAX_ID,
+        chat_id=-1001234567890,
+        riddle_id="r1",
+        pigeon_name="Гена",
+        text="Вопрос",
+        options=("а", "б", "в"),
+        correct=1,
+        message_id=1,
+        opened_at=moment,
+        closes_at=moment,
+        status="open",
+    )
+    data = _callback_data(riddle_keyboard(record))
+    assert len(data) == 3
+    assert all(len(d.encode("utf-8")) <= 64 for d in data), data
 
 
 def test_timezone_keyboard_fits_64_bytes_for_every_known_zone() -> None:

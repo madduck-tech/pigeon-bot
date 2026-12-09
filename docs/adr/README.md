@@ -47,6 +47,9 @@ ADR-0002–0011 зарегистрированы ретроспективно 20
 | [0022](0022-adult-frequency.md) | Четыре голубки 18+ в колоде | 2026-12-04 | accepted | Частично пересматривает [0012](0012-adult-pigeon-gift.md), [0021](0021-arrival-send-reservation.md), #39 |
 
 | [0023](0023-deterministic-quality-gates.md) | Детерминированные гейты качества вместо gopnik | 2026-12-09 | accepted | Отменяет привязку проверок к `gopnik.json` из [0015](0015-agent-test-stand.md); стенд сохраняется |
+
+| [0024](0024-pigeon-mail-riddle.md) | Голубиная почта: загадка с кнопками 1–2 раза в неделю | 2026-12-09 | accepted | Дополняет [0007](0007-local-schedule-and-noise-budget.md), паттерны [0016](0016-fortune-courier.md) и [0021](0021-arrival-send-reservation.md); #5 |
+
 ## Новый документ
 
 1. Скопируйте [TEMPLATE.md](TEMPLATE.md) в `NNNN-short-title.md`, используя следующий последовательный номер.
