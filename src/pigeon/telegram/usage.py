@@ -11,7 +11,7 @@ from pigeon.services.usage import Usage
 
 callback_chat: ContextVar[int | None] = ContextVar("usage_callback_chat", default=None)
 GROUP_TYPES = {"group", "supergroup"}
-BUTTONS = {"hit", "aim", "shoo", "gift", "tz"}
+BUTTONS = {"hit", "aim", "shoo", "gift", "tz", "riddle"}
 log = logging.getLogger("pigeon.usage")
 
 
@@ -26,7 +26,7 @@ class ButtonUsage(BaseMiddleware):
             return False
         if parts[1] == "tz":
             return len(parts) == 3
-        if len(parts) != (4 if parts[1] == "aim" else 3):
+        if len(parts) != (4 if parts[1] in ("aim", "riddle") else 3):
             return False
         value = parts[2]
         if not value.isascii() or not value.isdecimal() or len(value) > 19:
@@ -34,6 +34,11 @@ class ButtonUsage(BaseMiddleware):
         event_id = int(value)
         if event_id > 2**63 - 1:
             return False
+        if parts[1] == "riddle":
+            if parts[3] not in ("1", "2", "3"):
+                return False
+            record = self.store.get_riddle(event_id)
+            return record is not None and record.chat_id == chat_id
         arrival = self.store.get_event(event_id)
         return arrival is not None and arrival.chat_id == chat_id
 

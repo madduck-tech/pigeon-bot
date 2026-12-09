@@ -19,7 +19,7 @@ from pigeon.clock import Clock
 from pigeon.content import Content
 from pigeon.render import texts
 from pigeon.repo.store import Store
-from pigeon.services import achievements, adult, fortune, game, weekly
+from pigeon.services import achievements, adult, fortune, game, riddles, weekly
 from pigeon.services.oboobs import OboobsClient
 from pigeon.services.setup_invitation import SetupInvitations
 from pigeon.services.shoo import ShooOutcome, shoo
@@ -433,6 +433,35 @@ def build_router(
         await callback.answer()
         await _edit(callback.message, texts.SETUP_DONE.format(tz=tz), None)
 
+    @router.callback_query(F.data.startswith("pg:riddle:"))
+    async def riddle_callback(callback: CallbackQuery) -> None:
+        parts = (callback.data or "").split(":")
+        row_id = _event_id(parts[2]) if len(parts) == 4 else None
+        if callback.message is None or row_id is None:
+            await callback.answer(texts.HIT_NO_EVENT)
+            return
+        if parts[3] not in ("1", "2", "3"):
+            await callback.answer(texts.RIDDLE_BAD_OPTION)
+            return
+        outcome = riddles.answer(
+            store,
+            clock,
+            callback.message.chat.id,
+            row_id,
+            callback.from_user.id,
+            callback.from_user.full_name,
+            int(parts[3]),
+        )
+        if outcome is riddles.AnswerOutcome.ACCEPTED:
+            await callback.answer(texts.RIDDLE_ACCEPTED)
+        elif outcome is riddles.AnswerOutcome.ALREADY:
+            await callback.answer(texts.RIDDLE_ALREADY)
+        elif outcome is riddles.AnswerOutcome.CLOSED:
+            await callback.answer(texts.RIDDLE_CLOSED)
+            await _mark_riddle_closed(callback, store, row_id)
+        else:
+            await callback.answer(texts.HIT_NO_EVENT)
+
     @router.callback_query(F.data.startswith("pg:"))
     async def retired_button(callback: CallbackQuery) -> None:
         # Buttons of closed mechanics can still sit in old messages.
@@ -535,6 +564,14 @@ async def _mark_flown(callback: CallbackQuery, store: Store, event_id: int, cloc
         game.flown_text(store, event, clock.now(), quests),
         gift_keyboard(event, chat.adult_enabled),
     )
+
+
+async def _mark_riddle_closed(callback: CallbackQuery, store: Store, row_id: int) -> None:
+    message = callback.message
+    record = store.get_riddle(row_id)
+    if message is None or record is None or record.chat_id != message.chat.id:
+        return
+    await _edit(message, riddles.result_text(store, record), None)
 
 
 async def _edit(message, text: str, keyboard) -> None:

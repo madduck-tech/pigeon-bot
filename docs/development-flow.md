@@ -88,7 +88,7 @@ Issue получает проверяемые критерии приёмки и
 
 #### Тестовый стенд
 
-Стенд прогоняет сценарии [тестового стенда](operations.md#тестовый-стенд) `commands`, `chronicle` и `courier` по очереди (`.venv/bin/python -m tools.stand commands`, затем `.venv/bin/python -m tools.stand chronicle`, затем `.venv/bin/python -m tools.stand courier`; второму нужен `PIGEON_CHRONICLE_API_KEY`). Стенд — бот из рабочего дерева на тестовом токене, тестовая группа и новая база. Сценарий подаёт синтетические апдейты, а бот отвечает через настоящий Bot API ([ADR-0015](adr/0015-agent-test-stand.md)).
+Стенд прогоняет сценарии [тестового стенда](operations.md#тестовый-стенд) `commands`, `chronicle`, `courier` и `riddles` по очереди (`.venv/bin/python -m tools.stand commands`, затем `.venv/bin/python -m tools.stand chronicle`, затем `.venv/bin/python -m tools.stand courier`, затем `.venv/bin/python -m tools.stand riddles`; второму нужен `PIGEON_CHRONICLE_API_KEY`). Стенд — бот из рабочего дерева на тестовом токене, тестовая группа и новая база. Сценарий подаёт синтетические апдейты, а бот отвечает через настоящий Bot API ([ADR-0015](adr/0015-agent-test-stand.md)).
 
 Исполнитель обязан прогнать стенд и приложить к PR `report.public.json`, если изменение затрагивает:
 

@@ -110,3 +110,64 @@ def test_missing_dove_names_fail_at_startup(tmp_path) -> None:
     (tmp_path / "doves.yaml").unlink()
     with pytest.raises(FileNotFoundError):
         load_content(tmp_path)
+
+
+def test_repository_riddles_load() -> None:
+    content = load_content(CONTENT)
+    assert len(content.riddles) >= 24
+    assert len({r.id for r in content.riddles}) == len(content.riddles)
+    for r in content.riddles:
+        assert len(r.options) == 3
+        assert len({o.casefold().replace("ё", "е") for o in r.options}) == 3
+        assert r.answer in (1, 2, 3)
+        assert all(o.strip() and len(o) <= 64 for o in r.options)
+
+
+VALID_RIDDLE = {"id": "r1", "text": "Вопрос?", "options": ["а", "б", "в"], "answer": 1}
+
+
+@pytest.mark.parametrize(
+    ("mutate", "error"),
+    [
+        ({"options": ["а", "а", "в"]}, "differ"),
+        ({"options": ["а", "А", "в"]}, "differ"),
+        ({"options": ["а", "б"]}, "3 options"),
+        ({"options": ["а", "б", ""]}, "option"),
+        ({"options": ["а", "б", "ы" * 65]}, "option"),
+        ({"answer": 0}, "answer"),
+        ({"answer": 4}, "answer"),
+        ({"answer": "1"}, "answer"),
+        ({"text": "  "}, "text"),
+        ({"id": "Bad_Id"}, "id"),
+        ({"extra": 1}, "fields"),
+    ],
+)
+def test_broken_riddles_fail_at_startup(tmp_path, mutate, error) -> None:
+    import yaml
+
+    _copy_content(tmp_path)
+    item = dict(VALID_RIDDLE) | mutate
+    (tmp_path / "riddles.yaml").write_text(
+        yaml.safe_dump([item], allow_unicode=True), encoding="utf-8"
+    )
+    with pytest.raises(ValueError, match=error):
+        load_content(tmp_path)
+
+
+def test_duplicate_riddle_ids_fail_at_startup(tmp_path) -> None:
+    import yaml
+
+    _copy_content(tmp_path)
+    (tmp_path / "riddles.yaml").write_text(
+        yaml.safe_dump([VALID_RIDDLE, dict(VALID_RIDDLE, text="Другой?")], allow_unicode=True),
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="duplicate riddle id"):
+        load_content(tmp_path)
+
+
+def test_empty_riddles_fail_at_startup(tmp_path) -> None:
+    _copy_content(tmp_path)
+    (tmp_path / "riddles.yaml").write_text("[]\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="riddles"):
+        load_content(tmp_path)
