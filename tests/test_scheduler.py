@@ -238,6 +238,26 @@ async def test_delivered_arrival_with_a_lost_response_is_kept(store, clock, send
     assert sender.sent == []
 
 
+async def test_unconfirmed_auto_arrival_with_only_a_miss_still_marks_plan_fired(
+    store, clock, sender
+) -> None:
+    # Regression: a miss proves the message reached the chat, just like a successful hit.
+    _enable(store)
+    await _run(store, clock, sender)
+    plan = store.get_plan(CHAT, "2026-11-02")
+    clock.set(plan.planned_at)
+    event_id = store.open_event(
+        CHAT, plan.planned_at, plan.planned_at + timedelta(minutes=15), "auto", "A", "A"
+    )
+    store.add_hit(CHAT, event_id, 2, plan.planned_at, 0, "miss", "мимо")
+
+    await _run(store, clock, sender)
+
+    assert store.get_event(event_id).message_id is None
+    assert store.get_plan(CHAT, "2026-11-02").status == "fired"
+    assert sender.sent == []
+
+
 async def test_each_arrival_gets_a_name_and_phrase_from_content(store, clock, sender) -> None:
     _enable(store)
     await _run(store, clock, sender)

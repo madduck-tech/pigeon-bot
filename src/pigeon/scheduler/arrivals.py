@@ -113,11 +113,7 @@ async def _tick_chat(
     if (
         event is not None
         and event.source == "auto"
-        and (
-            event.message_id is not None
-            or store.hit_count(event.id)
-            or store.shoos_of(chat_id, event.id)
-        )
+        and (event.message_id is not None or store.event_has_actions(chat_id, event.id))
     ):
         store.finish_pending_plan(chat_id, local_date, "fired")
         return
